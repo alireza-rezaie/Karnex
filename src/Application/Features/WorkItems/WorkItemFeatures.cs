@@ -18,7 +18,7 @@ public record ChangeWorkItemStatusCommand(int Id, WorkItemStatus Status) : IRequ
 public record DeleteWorkItemCommand(int Id) : IRequest<bool>;
 public record AddWorkItemCommentCommand(int Id, string AuthorId, string Content) : IRequest<bool>;
 public record GetWorkItemCommentsQuery(int Id) : IRequest<IReadOnlyList<WorkItemCommentDto>>;
-public record AddWorkItemAttachmentCommand(int Id, string FileName, string FileUrl, string? ContentType, long Size) : IRequest<bool>;
+public record AddWorkItemAttachmentCommand(int Id, string FileName, string Base64Content, string? ContentType) : IRequest<bool>;
 
 public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService) : IRequestHandler<GetWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetMyWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetWorkItemByIdQuery, WorkItemDto>, IRequestHandler<GetDashboardTaskStatsQuery, DashboardTaskStatsDto>, IRequestHandler<CreateWorkItemCommand, WorkItemDto>, IRequestHandler<UpdateWorkItemCommand, WorkItemDto>, IRequestHandler<ChangeWorkItemStatusCommand, WorkItemDto>, IRequestHandler<DeleteWorkItemCommand, bool>, IRequestHandler<AddWorkItemCommentCommand, bool>, IRequestHandler<GetWorkItemCommentsQuery, IReadOnlyList<WorkItemCommentDto>>, IRequestHandler<AddWorkItemAttachmentCommand, bool>
 {
@@ -78,7 +78,45 @@ public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService current
             .ToListAsync(ct);
     }
     public async Task<bool> Handle(AddWorkItemCommentCommand r, CancellationToken ct) { if (!await Items.AnyAsync(x => x.Id == r.Id, ct)) throw new NotFoundEntityException(); await unitOfWork.Repository<WorkItemComment>().AddAsync(new() { WorkItemId = r.Id, AuthorId = r.AuthorId, Content = r.Content.Trim(), CreatedBy = r.AuthorId }, ct); await unitOfWork.Save(ct); return true; }
-    public async Task<bool> Handle(AddWorkItemAttachmentCommand r, CancellationToken ct) { if (!await Items.AnyAsync(x => x.Id == r.Id, ct)) throw new NotFoundEntityException(); await unitOfWork.Repository<WorkItemAttachment>().AddAsync(new() { WorkItemId = r.Id, FileName = r.FileName.Trim(), FileUrl = r.FileUrl.Trim(), ContentType = r.ContentType, Size = r.Size }, ct); await unitOfWork.Save(ct); return true; }
+    public async Task<bool> Handle(AddWorkItemAttachmentCommand r, CancellationToken ct)
+    {
+        if (!await Items.AnyAsync(x => x.Id == r.Id, ct)) throw new NotFoundEntityException();
+        if (string.IsNullOrWhiteSpace(r.FileName)) throw new BadRequestEntityException("نام فایل الزامی است.");
+        if (string.IsNullOrWhiteSpace(r.Base64Content)) throw new BadRequestEntityException("محتوای Base64 فایل الزامی است.");
+
+        var base64 = r.Base64Content.Trim();
+        var contentType = string.IsNullOrWhiteSpace(r.ContentType) ? "application/octet-stream" : r.ContentType.Trim();
+        var commaIndex = base64.IndexOf(',');
+        if (base64.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && commaIndex >= 0)
+        {
+            var metadata = base64[..commaIndex];
+            if (string.IsNullOrWhiteSpace(r.ContentType))
+            {
+                var separatorIndex = metadata.IndexOf(';');
+                if (separatorIndex > 5) contentType = metadata[5..separatorIndex];
+            }
+            if (!metadata.EndsWith(";base64", StringComparison.OrdinalIgnoreCase))
+                throw new BadRequestEntityException("فرمت Data URL معتبر نیست.");
+            base64 = base64[(commaIndex + 1)..];
+        }
+
+        byte[] fileBytes;
+        try { fileBytes = Convert.FromBase64String(base64); }
+        catch (FormatException) { throw new BadRequestEntityException("محتوای Base64 فایل معتبر نیست."); }
+        if (fileBytes.Length == 0) throw new BadRequestEntityException("فایل خالی قابل بارگذاری نیست.");
+
+        var storedDataUrl = $"data:{contentType};base64,{Convert.ToBase64String(fileBytes)}";
+        await unitOfWork.Repository<WorkItemAttachment>().AddAsync(new()
+        {
+            WorkItemId = r.Id,
+            FileName = r.FileName.Trim(),
+            FileUrl = storedDataUrl,
+            ContentType = contentType,
+            Size = fileBytes.LongLength
+        }, ct);
+        await unitOfWork.Save(ct);
+        return true;
+    }
     private static IQueryable<WorkItem> Detail(IQueryable<WorkItem> query) => query.Include(x => x.Labels).Include(x => x.Comments).Include(x => x.Attachments).Include(x => x.Subtasks);
     private static List<WorkItemLabel> Labels(IEnumerable<LabelDto>? labels) => labels?.Where(x => !string.IsNullOrWhiteSpace(x.Name)).Select(x => new WorkItemLabel { Name = x.Name.Trim(), Color = string.IsNullOrWhiteSpace(x.Color) ? "#6b7280" : x.Color! }).ToList() ?? [];
     private static WorkItemDto ToDto(WorkItem x) => new(x.Id, x.Key, x.Title, x.Description, x.Type.ToString().ToLowerInvariant(), x.Status.ToString().ToLowerInvariant(), x.Priority.ToString().ToLowerInvariant(), x.AssigneeId, x.ReporterId, x.ProjectId, x.SprintId, x.ParentId, x.Labels.Select(l => l.Name).ToList(), x.StoryPoints, x.DueDate, x.Created, x.lastModified, x.Comments.Count, x.Attachments.Count, x.Subtasks.Count, x.Subtasks.Count(s => s.Status == WorkItemStatus.Done));
