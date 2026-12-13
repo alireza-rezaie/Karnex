@@ -8,40 +8,17 @@ namespace Web.Controllers;
 [Route("api/billing")]
 public class BillingController : BaseApiController
 {
-    // Public catalogue used by the pricing/checkout experience.
-    [AllowAnonymous]
-    [HttpGet("plans")]
+    [HttpGet("plans")] 
     public async Task<ActionResult<IReadOnlyList<PlanDto>>> ListPlans(CancellationToken ct)
         => Ok(await Mediator.Send(new GetPlansQuery(), ct));
-
-    // System administration endpoints are deliberately namespaced and role-gated.
-    [Authorize(Roles = "Admin")]
-    [HttpGet("/Admin/api/billing/plans")]
-    public async Task<ActionResult<IReadOnlyList<PlanDto>>> ListAdminPlans(CancellationToken ct)
-        => Ok(await Mediator.Send(new GetPlansQuery(), ct));
-
-    [Authorize(Roles = "Admin")]
-    [HttpPost("/Admin/api/billing/plans")]
-    public async Task<ActionResult<PlanDto>> CreatePlan([FromBody] CreatePlanCommand request, CancellationToken ct)
-        => Ok(await Mediator.Send(request, ct));
-
-    [Authorize(Roles = "Admin")]
-    [HttpPut("/Admin/api/billing/plans/{id:int}")]
-    public async Task<ActionResult<PlanDto>> UpdatePlan(int id, [FromBody] UpdatePlanCommand request, CancellationToken ct)
-        => Ok(await Mediator.Send(request with { Id = id }, ct));
-
     [Authorize]
-    [HttpGet("subscription")]
-    public async Task<ActionResult<SubscriptionDto?>> GetSubscription(CancellationToken ct)
-        => Ok(await Mediator.Send(new GetCurrentSubscriptionQuery(), ct));
-
+    [HttpPost("plans")] public async Task<ActionResult<PlanDto>> CreatePlan(CreatePlanCommand request, CancellationToken ct) => Ok(await Mediator.Send(request, ct));
     [Authorize]
-    [HttpPost("subscription")]
-    public async Task<ActionResult<SubscriptionDto>> ChangeSubscription(ChangeSubscriptionCommand request, CancellationToken ct)
-        => Ok(await Mediator.Send(request, ct));
-
+    [HttpPut("plans/{id:int}")] public async Task<ActionResult<PlanDto>> UpdatePlan(int id, UpdatePlanCommand request, CancellationToken ct) => Ok(await Mediator.Send(request with { Id = id }, ct));
     [Authorize]
-    [HttpPost("subscription/cancel")]
-    public async Task<ActionResult<SubscriptionDto>> CancelSubscription(CancelSubscriptionCommand request, CancellationToken ct)
-        => Ok(await Mediator.Send(request, ct));
+    [HttpGet("subscription")] public async Task<ActionResult<SubscriptionDto?>> GetSubscription(CancellationToken ct) => Ok(await Mediator.Send(new GetCurrentSubscriptionQuery(), ct));
+    [Authorize]
+    [HttpPost("subscription")] public async Task<ActionResult<SubscriptionDto>> ChangeSubscription(ChangeSubscriptionCommand request, CancellationToken ct) => Ok(await Mediator.Send(request, ct));
+    [Authorize]
+    [HttpPost("subscription/cancel")] public async Task<ActionResult<SubscriptionDto>> CancelSubscription(CancelSubscriptionCommand request, CancellationToken ct) => Ok(await Mediator.Send(request, ct));
 }
