@@ -22,6 +22,8 @@ public class WorkItemsController : BaseApiController
     public async Task<ActionResult<WorkItemDto>> ChangeStatus(int id, [FromBody] ChangeWorkItemStatusCommand request, CancellationToken cancellationToken) => Ok(await Mediator.Send(request with { Id = id }, cancellationToken));
     [HttpDelete("{id:int}")]
     public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken) { await Mediator.Send(new DeleteWorkItemCommand(id), cancellationToken); return NoContent(); }
+    [HttpGet("{id:int}/comments")]
+    public async Task<ActionResult<IReadOnlyList<WorkItemCommentDto>>> GetComments(int id, CancellationToken cancellationToken) => Ok(await Mediator.Send(new GetWorkItemCommentsQuery(id), cancellationToken));
     [HttpPost("{id:int}/comments")]
     public async Task<IActionResult> AddComment(int id, [FromBody] AddWorkItemCommentCommand request, CancellationToken cancellationToken) { await Mediator.Send(request with { Id = id }, cancellationToken); return NoContent(); }
     [HttpPost("{id:int}/attachments")]
