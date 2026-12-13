@@ -41,6 +41,7 @@ static class ConfigureService
         });
         //I Http Contex IAccessor
         builder.Services.AddSingleton<ICurrentUserService, CurrentUserService>();
+        builder.Services.AddScoped<IFileStorageService, LocalFileStorageService>();
         builder.Services.AddHttpContextAccessor();
         //Cache Memory
         builder.Services.AddDistributedMemoryCache();
