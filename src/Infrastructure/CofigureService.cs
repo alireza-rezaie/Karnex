@@ -36,7 +36,6 @@ public static class CofigureService
         //services.AddScoped(typeof(IGenericRepository<>), typeof(GenericRepository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<ITokenService, TokenService>();
-        services.AddScoped<IFileStorageService, LocalFileStorageService>();
 
         //Identity
         services.AddIdentityService(configuration);
