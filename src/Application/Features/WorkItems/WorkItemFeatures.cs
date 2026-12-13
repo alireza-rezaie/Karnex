@@ -20,7 +20,7 @@ public record AddWorkItemCommentCommand(int Id, string AuthorId, string Content)
 public record GetWorkItemCommentsQuery(int Id) : IRequest<IReadOnlyList<WorkItemCommentDto>>;
 public record AddWorkItemAttachmentCommand(int Id, string FileName, string Base64Content, string? ContentType) : IRequest<bool>;
 
-public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService) : IRequestHandler<GetWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetMyWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetWorkItemByIdQuery, WorkItemDto>, IRequestHandler<GetDashboardTaskStatsQuery, DashboardTaskStatsDto>, IRequestHandler<CreateWorkItemCommand, WorkItemDto>, IRequestHandler<UpdateWorkItemCommand, WorkItemDto>, IRequestHandler<ChangeWorkItemStatusCommand, WorkItemDto>, IRequestHandler<DeleteWorkItemCommand, bool>, IRequestHandler<AddWorkItemCommentCommand, bool>, IRequestHandler<GetWorkItemCommentsQuery, IReadOnlyList<WorkItemCommentDto>>, IRequestHandler<AddWorkItemAttachmentCommand, bool>
+public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService, IFileStorageService fileStorageService) : IRequestHandler<GetWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetMyWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetWorkItemByIdQuery, WorkItemDto>, IRequestHandler<GetDashboardTaskStatsQuery, DashboardTaskStatsDto>, IRequestHandler<CreateWorkItemCommand, WorkItemDto>, IRequestHandler<UpdateWorkItemCommand, WorkItemDto>, IRequestHandler<ChangeWorkItemStatusCommand, WorkItemDto>, IRequestHandler<DeleteWorkItemCommand, bool>, IRequestHandler<AddWorkItemCommentCommand, bool>, IRequestHandler<GetWorkItemCommentsQuery, IReadOnlyList<WorkItemCommentDto>>, IRequestHandler<AddWorkItemAttachmentCommand, bool>
 {
     private DbSet<WorkItem> Items => unitOfWork.dbContext.Set<WorkItem>();
     public async Task<IReadOnlyList<WorkItemDto>> Handle(GetWorkItemsQuery r, CancellationToken ct)
@@ -104,17 +104,33 @@ public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService current
         try { fileBytes = Convert.FromBase64String(base64); }
         catch (FormatException) { throw new BadRequestEntityException("محتوای Base64 فایل معتبر نیست."); }
         if (fileBytes.Length == 0) throw new BadRequestEntityException("فایل خالی قابل بارگذاری نیست.");
+        const int maxFileSizeBytes = 10 * 1024 * 1024;
+        if (fileBytes.Length > maxFileSizeBytes)
+            throw new BadRequestEntityException("حداکثر حجم مجاز فایل ۱۰ مگابایت است.");
 
-        var storedDataUrl = $"data:{contentType};base64,{Convert.ToBase64String(fileBytes)}";
-        await unitOfWork.Repository<WorkItemAttachment>().AddAsync(new()
+        var safeFileName = Path.GetFileName(r.FileName.Trim());
+        if (string.IsNullOrWhiteSpace(safeFileName))
+            throw new BadRequestEntityException("نام فایل معتبر نیست.");
+
+        var fileUrl = await fileStorageService.SaveAsync(fileBytes, safeFileName, ct);
+        try
         {
-            WorkItemId = r.Id,
-            FileName = r.FileName.Trim(),
-            FileUrl = storedDataUrl,
-            ContentType = contentType,
-            Size = fileBytes.LongLength
-        }, ct);
-        await unitOfWork.Save(ct);
+            await unitOfWork.Repository<WorkItemAttachment>().AddAsync(new()
+            {
+                WorkItemId = r.Id,
+                FileName = safeFileName,
+                FileUrl = fileUrl,
+                ContentType = contentType,
+                Size = fileBytes.LongLength
+            }, ct);
+            await unitOfWork.Save(ct);
+        }
+        catch
+        {
+            await fileStorageService.DeleteAsync(fileUrl, CancellationToken.None);
+            throw;
+        }
+
         return true;
     }
     private static IQueryable<WorkItem> Detail(IQueryable<WorkItem> query) => query.Include(x => x.Labels).Include(x => x.Comments).Include(x => x.Attachments).Include(x => x.Subtasks);
