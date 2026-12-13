@@ -17,9 +17,10 @@ public record UpdateWorkItemCommand(int Id, string Title, string? Description, W
 public record ChangeWorkItemStatusCommand(int Id, WorkItemStatus Status) : IRequest<WorkItemDto>;
 public record DeleteWorkItemCommand(int Id) : IRequest<bool>;
 public record AddWorkItemCommentCommand(int Id, string AuthorId, string Content) : IRequest<bool>;
+public record GetWorkItemCommentsQuery(int Id) : IRequest<IReadOnlyList<WorkItemCommentDto>>;
 public record AddWorkItemAttachmentCommand(int Id, string FileName, string FileUrl, string? ContentType, long Size) : IRequest<bool>;
 
-public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService) : IRequestHandler<GetWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetMyWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetWorkItemByIdQuery, WorkItemDto>, IRequestHandler<GetDashboardTaskStatsQuery, DashboardTaskStatsDto>, IRequestHandler<CreateWorkItemCommand, WorkItemDto>, IRequestHandler<UpdateWorkItemCommand, WorkItemDto>, IRequestHandler<ChangeWorkItemStatusCommand, WorkItemDto>, IRequestHandler<DeleteWorkItemCommand, bool>, IRequestHandler<AddWorkItemCommentCommand, bool>, IRequestHandler<AddWorkItemAttachmentCommand, bool>
+public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService) : IRequestHandler<GetWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetMyWorkItemsQuery, IReadOnlyList<WorkItemDto>>, IRequestHandler<GetWorkItemByIdQuery, WorkItemDto>, IRequestHandler<GetDashboardTaskStatsQuery, DashboardTaskStatsDto>, IRequestHandler<CreateWorkItemCommand, WorkItemDto>, IRequestHandler<UpdateWorkItemCommand, WorkItemDto>, IRequestHandler<ChangeWorkItemStatusCommand, WorkItemDto>, IRequestHandler<DeleteWorkItemCommand, bool>, IRequestHandler<AddWorkItemCommentCommand, bool>, IRequestHandler<GetWorkItemCommentsQuery, IReadOnlyList<WorkItemCommentDto>>, IRequestHandler<AddWorkItemAttachmentCommand, bool>
 {
     private DbSet<WorkItem> Items => unitOfWork.dbContext.Set<WorkItem>();
     public async Task<IReadOnlyList<WorkItemDto>> Handle(GetWorkItemsQuery r, CancellationToken ct)
@@ -66,6 +67,16 @@ public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService current
         var item = await Detail(Items).FirstOrDefaultAsync(x => x.Id == r.Id, ct) ?? throw new NotFoundEntityException(); item.Status = r.Status; item.CompletedAt = r.Status == WorkItemStatus.Done ? DateTime.UtcNow : null; item.lastModified = DateTime.UtcNow; await unitOfWork.Save(ct); return ToDto(item);
     }
     public async Task<bool> Handle(DeleteWorkItemCommand r, CancellationToken ct) { var item = await Items.FirstOrDefaultAsync(x => x.Id == r.Id, ct) ?? throw new NotFoundEntityException(); item.IsDelete = true; item.lastModified = DateTime.UtcNow; await unitOfWork.Save(ct); return true; }
+    public async Task<IReadOnlyList<WorkItemCommentDto>> Handle(GetWorkItemCommentsQuery r, CancellationToken ct)
+    {
+        if (!await Items.AnyAsync(x => x.Id == r.Id, ct)) throw new NotFoundEntityException();
+        return await unitOfWork.dbContext.Set<WorkItemComment>()
+            .AsNoTracking()
+            .Where(x => x.WorkItemId == r.Id)
+            .OrderBy(x => x.Created)
+            .Select(x => new WorkItemCommentDto(x.Id, x.WorkItemId, x.AuthorId, x.Content, x.Created))
+            .ToListAsync(ct);
+    }
     public async Task<bool> Handle(AddWorkItemCommentCommand r, CancellationToken ct) { if (!await Items.AnyAsync(x => x.Id == r.Id, ct)) throw new NotFoundEntityException(); await unitOfWork.Repository<WorkItemComment>().AddAsync(new() { WorkItemId = r.Id, AuthorId = r.AuthorId, Content = r.Content.Trim(), CreatedBy = r.AuthorId }, ct); await unitOfWork.Save(ct); return true; }
     public async Task<bool> Handle(AddWorkItemAttachmentCommand r, CancellationToken ct) { if (!await Items.AnyAsync(x => x.Id == r.Id, ct)) throw new NotFoundEntityException(); await unitOfWork.Repository<WorkItemAttachment>().AddAsync(new() { WorkItemId = r.Id, FileName = r.FileName.Trim(), FileUrl = r.FileUrl.Trim(), ContentType = r.ContentType, Size = r.Size }, ct); await unitOfWork.Save(ct); return true; }
     private static IQueryable<WorkItem> Detail(IQueryable<WorkItem> query) => query.Include(x => x.Labels).Include(x => x.Comments).Include(x => x.Attachments).Include(x => x.Subtasks);
