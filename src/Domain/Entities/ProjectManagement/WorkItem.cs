@@ -17,6 +17,7 @@ public class WorkItem : BaseAudiTableEntity
     public string? AssigneeId { get; set; }
     public string? ReporterId { get; set; }
     public int? StoryPoints { get; set; }
+    public int DurationMinutes { get; set; }
     public DateTime? DueDate { get; set; }
     public DateTime? CompletedAt { get; set; }
     public Project Project { get; set; } = null!;
