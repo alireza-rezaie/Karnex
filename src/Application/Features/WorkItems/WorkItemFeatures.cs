@@ -12,7 +12,7 @@ public record GetWorkItemsQuery(int? ProjectId, int? SprintId, WorkItemStatus? S
 public record GetMyWorkItemsQuery : IRequest<IReadOnlyList<WorkItemDto>>;
 public record GetWorkItemByIdQuery(int Id) : IRequest<WorkItemDto>;
 public record GetDashboardTaskStatsQuery(int? ProjectId) : IRequest<DashboardTaskStatsDto>;
-public record CreateWorkItemCommand(int ProjectId, string Title, string? Description, WorkItemType Type, WorkItemPriority Priority, string? AssigneeId, string? ReporterId, int? SprintId, int? ParentId, int? StoryPoints, DateTime? DueDate, List<LabelDto>? Labels) : IRequest<WorkItemDto>;
+public record CreateWorkItemCommand(int ProjectId, string Title, string? Description, WorkItemType Type, WorkItemPriority Priority, string? AssigneeId, string? ReporterId, int? SprintId, int? ParentId, int? StoryPoints, DateTime? DueDate, List<LabelDto>? Labels, int DurationMinutes = 0) : IRequest<WorkItemDto>;
 public record UpdateWorkItemCommand(int Id, string Title, string? Description, WorkItemType Type, WorkItemPriority Priority, string? AssigneeId, int? SprintId, int? ParentId, int? StoryPoints, DateTime? DueDate, List<LabelDto>? Labels) : IRequest<WorkItemDto>;
 public record ChangeWorkItemStatusCommand(int Id, WorkItemStatus Status) : IRequest<WorkItemDto>;
 public record DeleteWorkItemCommand(int Id) : IRequest<bool>;
@@ -47,11 +47,12 @@ public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService current
     }
     public async Task<WorkItemDto> Handle(CreateWorkItemCommand r, CancellationToken ct)
     {
+        if (r.DurationMinutes <= 0) throw new BadRequestEntityException("مدت زمان تسک باید بیشتر از صفر دقیقه باشد.");
         var project = await unitOfWork.dbContext.Set<Project>().FirstOrDefaultAsync(x => x.Id == r.ProjectId, ct) ?? throw new BadRequestEntityException("پروژه انتخاب‌شده وجود ندارد.");
         if (r.SprintId.HasValue && !await unitOfWork.dbContext.Set<Sprint>().AnyAsync(x => x.Id == r.SprintId && x.ProjectId == r.ProjectId, ct)) throw new BadRequestEntityException("اسپرینت برای این پروژه معتبر نیست.");
         if (r.ParentId.HasValue && !await Items.AnyAsync(x => x.Id == r.ParentId && x.ProjectId == r.ProjectId, ct)) throw new BadRequestEntityException("تسک والد برای این پروژه معتبر نیست.");
         var number = await Items.IgnoreQueryFilters().CountAsync(x => x.ProjectId == r.ProjectId, ct) + 1;
-        var item = new WorkItem { ProjectId = r.ProjectId, Key = $"{project.Key}-{number}", Title = r.Title.Trim(), Description = r.Description?.Trim() ?? string.Empty, Type = r.Type, Priority = r.Priority, AssigneeId = r.AssigneeId, ReporterId = r.ReporterId, SprintId = r.SprintId, ParentId = r.ParentId, StoryPoints = r.StoryPoints, DueDate = r.DueDate, CreatedBy = r.ReporterId ?? string.Empty, Labels = Labels(r.Labels) };
+        var item = new WorkItem { ProjectId = r.ProjectId, Key = $"{project.Key}-{number}", Title = r.Title.Trim(), Description = r.Description?.Trim() ?? string.Empty, Type = r.Type, Priority = r.Priority, AssigneeId = r.AssigneeId, ReporterId = r.ReporterId, SprintId = r.SprintId, ParentId = r.ParentId, StoryPoints = r.StoryPoints, DueDate = r.DueDate, DurationMinutes = r.DurationMinutes, Created = DateTime.UtcNow, CreatedBy = r.ReporterId ?? string.Empty, Labels = Labels(r.Labels) };
         await unitOfWork.Repository<WorkItem>().AddAsync(item, ct); await unitOfWork.Save(ct); return ToDto(item);
     }
     public async Task<WorkItemDto> Handle(UpdateWorkItemCommand r, CancellationToken ct)
@@ -135,5 +136,10 @@ public class WorkItemHandler(IUnitOfWork unitOfWork, ICurrentUserService current
     }
     private static IQueryable<WorkItem> Detail(IQueryable<WorkItem> query) => query.Include(x => x.Labels).Include(x => x.Comments).Include(x => x.Attachments).Include(x => x.Subtasks);
     private static List<WorkItemLabel> Labels(IEnumerable<LabelDto>? labels) => labels?.Where(x => !string.IsNullOrWhiteSpace(x.Name)).Select(x => new WorkItemLabel { Name = x.Name.Trim(), Color = string.IsNullOrWhiteSpace(x.Color) ? "#6b7280" : x.Color! }).ToList() ?? [];
-    private static WorkItemDto ToDto(WorkItem x) => new(x.Id, x.Key, x.Title, x.Description, x.Type.ToString().ToLowerInvariant(), x.Status.ToString().ToLowerInvariant(), x.Priority.ToString().ToLowerInvariant(), x.AssigneeId, x.ReporterId, x.ProjectId, x.SprintId, x.ParentId, x.Labels.Select(l => l.Name).ToList(), x.StoryPoints, x.DueDate, x.Created, x.lastModified, x.Comments.Count, x.Attachments.Count, x.Subtasks.Count, x.Subtasks.Count(s => s.Status == WorkItemStatus.Done));
+    private static WorkItemDto ToDto(WorkItem x)
+    {
+        var elapsedMinutes = Math.Max(0, (int)Math.Floor((DateTime.UtcNow - DateTime.SpecifyKind(x.Created, DateTimeKind.Utc)).TotalMinutes));
+        var remainingMinutes = Math.Max(0, x.DurationMinutes - elapsedMinutes);
+        return new(x.Id, x.Key, x.Title, x.Description, x.Type.ToString().ToLowerInvariant(), x.Status.ToString().ToLowerInvariant(), x.Priority.ToString().ToLowerInvariant(), x.AssigneeId, x.ReporterId, x.ProjectId, x.SprintId, x.ParentId, x.Labels.Select(l => l.Name).ToList(), x.StoryPoints, x.DueDate, x.Created, x.lastModified, x.Comments.Count, x.Attachments.Count, x.Subtasks.Count, x.Subtasks.Count(s => s.Status == WorkItemStatus.Done), x.DurationMinutes, remainingMinutes);
+    }
 }
